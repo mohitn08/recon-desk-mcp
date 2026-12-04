@@ -70,6 +70,14 @@ async def test_confluence(server):
         assert "Highest" in page["body"]
 
 
+async def test_search_results_steer_the_agent_to_open_pages(server):
+    async with Client(server) as c:
+        hit = await call(c, "confluence_search", {"text": "SLA"})
+        assert hit["count"] >= 1 and "confluence_get_page" in hit["note"]
+        miss = await call(c, "confluence_search", {"text": "FX rounding tolerance runbook policy"})
+        assert miss["count"] == 0 and "one or two key words" in miss["note"]
+
+
 async def test_triage_summary(server):
     async with Client(server) as c:
         r = await call(c, "triage_summary")

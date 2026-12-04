@@ -28,7 +28,11 @@ from .backends import Backend, BackendError, backend_from_env, days_since
 
 INSTRUCTIONS = (
     "Tools for a payments reconciliation exceptions queue in Jira, with runbooks in Confluence. "
-    "Before recommending an action, read the relevant runbook with confluence_search/confluence_get_page. "
+    "Grounding rules: confluence_search returns only short, truncated excerpts, so never cite an excerpt. "
+    "Before stating any procedure, threshold, SLA or deadline, open the page with confluence_get_page and base "
+    "the answer on its full text. When a question involves timing (SLA, deadline, 'by when'), also open the SLA "
+    "and escalation page. If a search returns nothing, retry with one or two key words before concluding that no "
+    "page exists; if none does, say so plainly and label any steps as your own suggestion. "
     "Write tools (jira_create_issue, jira_add_comment) are two-phase: call once without confirm_token to get "
     "a preview, show the preview to the user, and call again with the token only after the user approves."
 )
@@ -120,12 +124,19 @@ def build_server(backend: Backend | None = None, audit_path: Path | None = None)
 
     @mcp.tool(annotations=READ)
     async def confluence_search(text: str, limit: int = 10) -> dict[str, Any]:
-        """Full-text search of Confluence pages (runbooks, SLAs, known issues). Returns ids, titles and excerpts."""
+        """Full-text search of Confluence pages (runbooks, SLAs, known issues). Returns ids, titles and truncated
+        excerpts only: open a page with confluence_get_page before citing it."""
         try:
             pages = await be.search_pages(text, max(1, min(limit, 50)))
         except BackendError as e:
             return {"error": str(e)}
-        return {"mode": be.mode, "count": len(pages), "pages": pages}
+        note = (
+            "Excerpts are truncated. Open the relevant page with confluence_get_page before citing it."
+            if pages else
+            "No page matched every word. Retry with one or two key words (for example 'SLA', 'runbook', 'payout') "
+            "before concluding that no page exists."
+        )
+        return {"mode": be.mode, "count": len(pages), "pages": pages, "note": note}
 
     @mcp.tool(annotations=READ)
     async def confluence_get_page(page_id: str) -> dict[str, Any]:

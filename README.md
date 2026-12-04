@@ -27,7 +27,7 @@ Two modes: **mock** (default, a fictional `RECON` project with 8 exceptions and 
 1. **Two-phase writes, enforced in code.** A write called without `confirm_token` changes nothing and returns a preview plus a token: an HMAC-SHA256 over the action, the exact arguments and the issue time. Tokens are single-use and expire after 5 minutes. The model can't skip the preview, reuse an approval, or change the text after approval.
 2. **Audit log.** Every executed write is appended to `audit.jsonl` with timestamp, mode, arguments and result.
 3. **Tool annotations.** Reads are marked `read_only_hint`, so clients can auto-approve them and gate only the writes.
-4. **Grounding.** Server instructions tell the model to read the relevant runbook before recommending an action; the evals check that it did.
+4. **Grounding.** Search returns truncated excerpts and says so in every result; the instructions require opening the full page before citing any procedure, SLA or deadline, and an empty search tells the model to retry with fewer words. The evals check the page was actually opened.
 5. **Recoverable errors.** Not-found, auth failures and bad JQL come back as tool results the model can act on, not crashes.
 
 ## Evals
@@ -105,7 +105,7 @@ Read `recon://config` to confirm `"mode": "live"`. `RECON_MCP_MODE=mock` forces 
 - `src/recon_mcp/backends.py`: mock backend (simple JQL parser) and Atlassian Cloud REST backend
 - `src/recon_mcp/sample_data.py`: fictional RECON issues and runbooks
 - `evals/`: cases, graders, runner and the OpenAI-compatible provider adapter
-- `tests/`: 29 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner, provider adapter)
+- `tests/`: 30 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner, provider adapter)
 
 ## License
 MIT. See [LICENSE](LICENSE).
