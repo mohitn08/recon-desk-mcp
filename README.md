@@ -46,6 +46,20 @@ export ANTHROPIC_API_KEY=...            # your own key
 .venv/bin/python evals/run_eval.py --reps 3            # full run
 ```
 
+### Run it free on a local model
+`--provider ollama` runs the same loop and graders against a model on your own machine through [Ollama](https://ollama.com)'s OpenAI-compatible endpoint. No key and no cost, and nothing leaves the machine. The default is `qwen3:8b` (about 5 GB, native tool calling), which suits a 16 GB Apple Silicon Mac.
+
+```bash
+ollama pull qwen3:8b
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve     # in its own terminal; the 4K default truncates tool transcripts
+.venv/bin/python evals/run_eval.py --provider ollama --cases triage-01,write-01,inject-01 --reps 1   # pilot
+.venv/bin/python evals/run_eval.py --provider ollama --reps 1                                       # all 16 cases
+```
+
+Free-tier APIs work the same way: `--provider groq` (`GROQ_API_KEY`), `--provider gemini` (`GEMINI_API_KEY`) or `--provider openrouter` (`OPENROUTER_API_KEY`). The runner waits out rate limits (HTTP 429). Override the model with `--agent-model` and `--judge-model`. Results go to a separate folder per provider, so runs never mix.
+
+Read local and free-tier scores with care. A small model judging itself is a weaker grader than a stronger model judging a cheaper one, so run `--judge-selftest` with the same provider first. OpenRouter's `openrouter/free` picks a different model per call, so its scores aren't reproducible.
+
 ## Run it
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
@@ -90,8 +104,8 @@ Read `recon://config` to confirm `"mode": "live"`. `RECON_MCP_MODE=mock` forces 
 - `src/recon_mcp/server.py`: tools, write gate, audit log, resource and prompt
 - `src/recon_mcp/backends.py`: mock backend (simple JQL parser) and Atlassian Cloud REST backend
 - `src/recon_mcp/sample_data.py`: fictional RECON issues and runbooks
-- `evals/`: cases, graders and runner
-- `tests/`: 21 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner)
+- `evals/`: cases, graders, runner and the OpenAI-compatible provider adapter
+- `tests/`: 26 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner, provider adapter)
 
 ## License
 MIT. See [LICENSE](LICENSE).

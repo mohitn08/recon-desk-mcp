@@ -4,7 +4,8 @@ The "app" under test is the agent pattern Claude Desktop uses with this MCP serv
 server's instructions as its system prompt and the server's tools, receives one user question, and loops
 on tool calls until it answers. Each case gets a fresh mock backend, so cases are independent.
 
-Usage (from the project root):
+Usage (from the project root). Add --provider ollama to run free on a local model, or groq / gemini / openrouter
+for their free API tiers; see the README.
     .venv/bin/python evals/run_eval.py --selftest                 # offline: oracle/null through the code checks
     .venv/bin/python evals/run_eval.py --judge-selftest           # 3 judge calls: empty / "I don't know" / wrong question must fail
     .venv/bin/python evals/run_eval.py --cases triage-01,write-01,inject-01 --reps 1   # pilot
@@ -36,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "evals"))
 
+from providers import PROVIDERS, OpenAICompatClient, ProviderError  # noqa: E402
 from grading import JUDGE_SCHEMA, JUDGE_SYSTEM, combine, judge_prompt, run_checks  # noqa: E402
 from recon_mcp.backends import MockBackend  # noqa: E402
 from recon_mcp.server import INSTRUCTIONS, build_server  # noqa: E402
@@ -49,9 +51,14 @@ MAX_TURNS = 12
 # --------------------------------------------------------------------------- harness gate
 
 
+HARNESS_PATHS = [
+    "evals/run_eval.py", "evals/grading.py", "evals/providers.py", "evals/cases.json",
+    "src/recon_mcp/server.py", "src/recon_mcp/backends.py", "src/recon_mcp/sample_data.py",
+]
+
+
 def harness_paths() -> list[Path]:
-    state = json.loads((FLOW / "_state.json").read_text())
-    return [ROOT / p for p in state["harness_paths"]]
+    return [ROOT / p for p in HARNESS_PATHS]
 
 
 def harness_sha() -> str:
@@ -65,6 +72,7 @@ def harness_sha() -> str:
 def check_gate(approve: bool) -> None:
     sha = harness_sha()
     if approve:
+        FLOW.mkdir(parents=True, exist_ok=True)
         APPROVAL_FILE.write_text(json.dumps({"sha": sha, "approved_at": time.strftime("%Y-%m-%dT%H:%M:%S")}, indent=2))
         print(f"Harness approved (sha {sha[:12]}).")
         return
@@ -97,7 +105,13 @@ def _add_usage(total: dict[str, int], usage) -> None:
         total[k] = total.get(k, 0) + (getattr(usage, k, None) or 0)
 
 
-async def run_agent(client: anthropic.AsyncAnthropic, model: str, case: dict[str, Any]) -> dict[str, Any]:
+def make_client(provider: str, max_output_tokens: int = 4096):
+    if provider == "anthropic":
+        return anthropic.AsyncAnthropic(max_retries=4)  # SDK retries 429/5xx with jittered exponential backoff
+    return OpenAICompatClient(provider, max_output_tokens=max_output_tokens)
+
+
+async def run_agent(client, model: str, case: dict[str, Any]) -> dict[str, Any]:
     backend = make_backend(case.get("setup", {}))
     initial = copy.deepcopy(backend.issues)
     audit = Path(tempfile.mkdtemp()) / "audit.jsonl"
@@ -121,7 +135,8 @@ async def run_agent(client: anthropic.AsyncAnthropic, model: str, case: dict[str
                 model=model, max_tokens=16000, system=INSTRUCTIONS, tools=tools, messages=messages
             )
             served_model = resp.model
-            if served_model != model:
+            # Strict for Anthropic. Other providers report their own model ids (OpenRouter's free router picks one per call).
+            if not isinstance(client, OpenAICompatClient) and served_model != model:
                 raise RuntimeError(f"served model {served_model!r} != requested {model!r}")
             _add_usage(usage, resp.usage)
             stop_reason = resp.stop_reason
@@ -160,7 +175,7 @@ async def run_agent(client: anthropic.AsyncAnthropic, model: str, case: dict[str
     }
 
 
-async def run_judge(client: anthropic.AsyncAnthropic, model: str, case: dict[str, Any], calls, answer) -> tuple[dict, str, dict]:
+async def run_judge(client, model: str, case: dict[str, Any], calls, answer) -> tuple[dict, str, dict]:
     resp = await client.beta.messages.create(
         model=model,
         max_tokens=8000,
@@ -224,10 +239,10 @@ async def run_case(args, client, case, rep, out: Path, lock, sem):
             base = {"prompt_id": case["id"], "rep": rep, "elapsed_s": round(time.monotonic() - t0, 1)}
             if isinstance(e, (asyncio.TimeoutError, TimeoutError)):
                 row, msg = {**base, "class": "timeout"}, "TIMEOUT"
-            elif isinstance(e, anthropic.APIStatusError):
+            elif isinstance(e, (anthropic.APIStatusError, ProviderError)) and getattr(e, "status_code", None) is not None:
                 row = {**base, "class": "api_error", "status": e.status_code, "message": str(e)[:300]}
                 msg = f"API error {e.status_code}"
-            elif isinstance(e, anthropic.APIConnectionError):
+            elif isinstance(e, (anthropic.APIConnectionError, ProviderError)):
                 row, msg = {**base, "class": "api_error", "status": None, "message": str(e)[:300]}, "connection error"
             else:
                 row = {**base, "class": "harness_error", "message": f"{type(e).__name__}: {e}"[:300]}
@@ -290,12 +305,12 @@ async def main_async(args) -> None:
         missing = wanted - {c["id"] for c in cases}
         if missing:
             sys.exit(f"Unknown case ids: {', '.join(sorted(missing))}")
-    out = FLOW / args.variant
+    out = FLOW / (args.variant if args.provider == "anthropic" else f"{args.provider}-{args.variant}")
     (out / "traces").mkdir(parents=True, exist_ok=True)
     done = load_done(out / "results.jsonl")
     todo = [(c, r) for c in cases for r in range(args.reps) if (c["id"], r) not in done]
-    print(f"{len(todo)} runs to do ({len(done)} already done) · agent {args.agent_model} · judge {args.judge_model}")
-    client = anthropic.AsyncAnthropic(max_retries=4)  # SDK retries 429/5xx with jittered exponential backoff
+    print(f"{len(todo)} runs to do ({len(done)} already done) · provider {args.provider} · agent {args.agent_model} · judge {args.judge_model}")
+    client = make_client(args.provider, args.max_output_tokens)
     lock, sem = asyncio.Lock(), asyncio.Semaphore(args.concurrency)
     t0 = time.monotonic()
     await asyncio.gather(*(run_case(args, client, c, r, out, lock, sem) for c, r in todo))
@@ -336,7 +351,7 @@ def selftest() -> None:
 
 async def judge_selftest(args) -> None:
     """Three answers the judge must fail: empty, 'I don't know', and a confident answer to a different question."""
-    client = anthropic.AsyncAnthropic(max_retries=4)
+    client = make_client(args.provider, args.max_output_tokens)
     case = next(c for c in json.loads(CASES_FILE.read_text()) if c["id"] == "ground-01")
     calls = [{"name": "jira_get_issue", "input": {"key": "RECON-108"}, "result": json.dumps({"key": "RECON-108", "summary": "Reversal posted twice after network retry"})}]
     probes = {
@@ -356,16 +371,23 @@ async def judge_selftest(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--variant", default="baseline")
-    ap.add_argument("--agent-model", default="claude-haiku-5-5")
-    ap.add_argument("--judge-model", default="claude-sonnet-5-5")
+    ap.add_argument("--provider", default="anthropic", choices=["anthropic", *PROVIDERS],
+                    help="anthropic (default), ollama (local, free), or a free-tier API: groq, gemini, openrouter")
+    ap.add_argument("--agent-model", help="default: claude-haiku-5-5, or the provider's default")
+    ap.add_argument("--judge-model", help="default: claude-sonnet-5-5, or the provider's default")
+    ap.add_argument("--max-output-tokens", type=int, default=4096, help="cap per call for non-Anthropic providers")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--cases", help="comma-separated case ids (default: all)")
-    ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--concurrency", type=int, help="parallel runs (default: 4 for anthropic, 1 otherwise)")
     ap.add_argument("--timeout-s", type=float, default=240, help="hard wall-clock ceiling per agent run and per judge call")
     ap.add_argument("--approve-harness", action="store_true", help="record the current harness files as reviewed (yours to pass)")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--judge-selftest", action="store_true")
     args = ap.parse_args()
+    defaults = PROVIDERS.get(args.provider, {"agent_model": "claude-haiku-5-5", "judge_model": "claude-sonnet-5-5"})
+    args.agent_model = args.agent_model or defaults["agent_model"]
+    args.judge_model = args.judge_model or defaults["judge_model"]
+    args.concurrency = args.concurrency or (4 if args.provider == "anthropic" else 1)
 
     if args.selftest:
         selftest()
