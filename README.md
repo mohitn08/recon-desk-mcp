@@ -105,7 +105,7 @@ Read `recon://config` to confirm `"mode": "live"`. `RECON_MCP_MODE=mock` forces 
 - `src/recon_mcp/backends.py`: mock backend (simple JQL parser) and Atlassian Cloud REST backend
 - `src/recon_mcp/sample_data.py`: fictional RECON issues and runbooks
 - `evals/`: cases, graders, runner and the OpenAI-compatible provider adapter
-- `tests/`: 28 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner, provider adapter)
+- `tests/`: 29 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner, provider adapter)
 
 ## License
 MIT. See [LICENSE](LICENSE).

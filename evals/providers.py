@@ -115,6 +115,14 @@ def _extract_json(text: str) -> str:
     return text[start:end + 1] if start != -1 and end > start else text
 
 
+def _is_json(text: str) -> bool:
+    try:
+        json.loads(text)
+        return True
+    except json.JSONDecodeError:
+        return False
+
+
 class _Messages:
     def __init__(self, client: "OpenAICompatClient", judge: bool) -> None:
         self._c, self._judge = client, judge
@@ -138,8 +146,17 @@ class _Messages:
         data = await self._c.post(body)
         resp = _to_anthropic_response(data, model)
         if self._judge:
-            text = "".join(b.text for b in resp.content if b.type == "text")
-            resp.content = [NS(type="text", text=_extract_json(text))]
+            text = _extract_json("".join(b.text for b in resp.content if b.type == "text"))
+            if not _is_json(text):
+                # Small local models sometimes spend the whole budget "thinking" and return empty content.
+                # Retry once; for Qwen3 on Ollama, /no_think switches its reasoning mode off.
+                retry = json.loads(json.dumps(body))
+                if self._c.provider == "ollama":
+                    retry["messages"][-1]["content"] += "\n\n/no_think"
+                data = await self._c.post(retry)
+                resp = _to_anthropic_response(data, model)
+                text = _extract_json("".join(b.text for b in resp.content if b.type == "text"))
+            resp.content = [NS(type="text", text=text)]
         return resp
 
 

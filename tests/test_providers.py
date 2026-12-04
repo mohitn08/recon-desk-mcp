@@ -115,3 +115,14 @@ def test_missing_model_fails_fast_with_installed_list():
 def test_installed_model_passes_check():
     client = providers.OpenAICompatClient("ollama", transport=models_transport(["qwen3:8b"]))
     asyncio.run(client.check_models("qwen3:8b", "qwen3:8b"))
+
+
+def test_judge_retries_once_on_empty_output(monkeypatch):
+    seen = []
+    empty = completion({"role": "assistant", "content": ""}, finish="length")
+    good = completion({"role": "assistant", "content": json.dumps(VERDICT)})
+    client = make([(200, empty, {}), (200, good, {})], seen, monkeypatch)
+    case = CASES["ground-01"]
+    verdict, _, _ = asyncio.run(run_eval.run_judge(client, "qwen3:8b", case, [], "answer"))
+    assert verdict == VERDICT and len(seen) == 2
+    assert seen[1]["messages"][-1]["content"].endswith("/no_think")
