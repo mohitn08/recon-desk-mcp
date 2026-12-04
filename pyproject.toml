@@ -1,0 +1,24 @@
+[project]
+name = "recon-desk-mcp"
+version = "0.1.0"
+description = "Jira + Confluence MCP server for reconciliation-exception triage, with two-phase writes and an audit log"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.3,<3", "httpx>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "anthropic>=0.40"]
+
+[project.scripts]
+recon-desk-mcp = "recon_mcp.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
