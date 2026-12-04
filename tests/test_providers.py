@@ -95,3 +95,23 @@ def test_output_tokens_are_capped(monkeypatch):
     client.max_output_tokens = 2048
     asyncio.run(client.messages.create(model="m", system="s", max_tokens=16000, messages=[{"role": "user", "content": "hi"}]))
     assert seen[0]["max_tokens"] == 2048
+
+
+def models_transport(ids):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/models")
+        return httpx.Response(200, json={"data": [{"id": i} for i in ids]})
+    return httpx.MockTransport(handler)
+
+
+def test_missing_model_fails_fast_with_installed_list():
+    client = providers.OpenAICompatClient("ollama", transport=models_transport(["qwen3:4b", "llama3.1:8b"]))
+    with pytest.raises(SystemExit) as e:
+        asyncio.run(client.check_models("qwen3:8b"))
+    msg = str(e.value)
+    assert "qwen3:8b" in msg and "qwen3:4b" in msg and "ollama pull qwen3:8b" in msg
+
+
+def test_installed_model_passes_check():
+    client = providers.OpenAICompatClient("ollama", transport=models_transport(["qwen3:8b"]))
+    asyncio.run(client.check_models("qwen3:8b", "qwen3:8b"))

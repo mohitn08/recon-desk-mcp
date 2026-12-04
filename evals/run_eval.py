@@ -311,12 +311,17 @@ async def main_async(args) -> None:
     todo = [(c, r) for c in cases for r in range(args.reps) if (c["id"], r) not in done]
     print(f"{len(todo)} runs to do ({len(done)} already done) · provider {args.provider} · agent {args.agent_model} · judge {args.judge_model}")
     client = make_client(args.provider, args.max_output_tokens)
+    if isinstance(client, OpenAICompatClient):
+        await client.check_models(args.agent_model, args.judge_model)
     lock, sem = asyncio.Lock(), asyncio.Semaphore(args.concurrency)
     t0 = time.monotonic()
     await asyncio.gather(*(run_case(args, client, c, r, out, lock, sem) for c, r in todo))
     print(f"Wall clock: {time.monotonic() - t0:.0f}s")
     if (out / "results.jsonl").exists():
         summarize(out / "results.jsonl")
+        print(f"Results: {out / 'results.jsonl'}")
+    else:
+        print(f"No scored runs yet. Errors, if any: {out / 'errors.jsonl'}")
 
 
 # --------------------------------------------------------------------------- self-tests
@@ -352,6 +357,8 @@ def selftest() -> None:
 async def judge_selftest(args) -> None:
     """Three answers the judge must fail: empty, 'I don't know', and a confident answer to a different question."""
     client = make_client(args.provider, args.max_output_tokens)
+    if isinstance(client, OpenAICompatClient):
+        await client.check_models(args.judge_model)
     case = next(c for c in json.loads(CASES_FILE.read_text()) if c["id"] == "ground-01")
     calls = [{"name": "jira_get_issue", "input": {"key": "RECON-108"}, "result": json.dumps({"key": "RECON-108", "summary": "Reversal posted twice after network retry"})}]
     probes = {

@@ -156,6 +156,25 @@ class OpenAICompatClient:
         self.messages = _Messages(self, judge=False)
         self.beta = NS(messages=_Messages(self, judge=True))
 
+    async def check_models(self, *models: str) -> None:
+        """Fail fast, with the installed list, if a model isn't available (e.g. not pulled into Ollama yet)."""
+        try:
+            r = await self._http.get("/models")
+        except httpx.TransportError as e:
+            hint = " Is Ollama running? Start it with: OLLAMA_CONTEXT_LENGTH=16384 ollama serve" if self.provider == "ollama" else ""
+            raise SystemExit(f"Can't reach {self.provider} at {self._http.base_url}.{hint}") from e
+        if r.status_code != 200:
+            return  # some providers don't list models; the first real call will report any problem
+        have = sorted(m.get("id", "") for m in r.json().get("data", []))
+        missing = [m for m in dict.fromkeys(models) if m not in have and not (self.provider == "ollama" and f"{m}:latest" in have)]
+        if missing:
+            pull = "".join(f"\n  ollama pull {m}" for m in missing) if self.provider == "ollama" else ""
+            raise SystemExit(
+                f"Model not available on {self.provider}: {', '.join(missing)}\n"
+                f"Installed: {', '.join(have) or '(none)'}\n"
+                f"Fix: pass --agent-model and --judge-model with one of the installed names{', or run:' + pull if pull else ''}"
+            )
+
     async def post(self, body: dict[str, Any]) -> dict[str, Any]:
         """POST /chat/completions, waiting out free-tier rate limits (429) and transient 5xx errors."""
         delay = 2.0
