@@ -78,6 +78,29 @@ async def test_search_results_steer_the_agent_to_open_pages(server):
         assert miss["count"] == 0 and "one or two key words" in miss["note"]
 
 
+async def test_issue_points_to_its_runbook_and_sla_page(server):
+    async with Client(server) as c:
+        linked = await call(c, "jira_get_issue", {"key": "RECON-108"})
+        assert [p["id"] for p in linked["linked_pages"]] == ["9002"]
+        assert linked["sla_policy_page"] == "9003" and "9002, 9003" in linked["next_step"]
+        unlinked = await call(c, "jira_get_issue", {"key": "RECON-104"})  # chargeback: no runbook exists
+        assert unlinked["linked_pages"] == [] and "No runbook is linked" in unlinked["next_step"]
+
+
+async def test_live_issue_reads_confluence_remote_links():
+    def handler(req: httpx.Request):
+        if req.url.path.endswith("/remotelink"):
+            return httpx.Response(200, json=[
+                {"object": {"title": "Runbook: payouts", "url": "https://example.atlassian.net/wiki/spaces/R/pages/123456/Runbook"}},
+                {"object": {"title": "Legacy", "url": "https://example.atlassian.net/wiki/pages/viewpage.action?pageId=777"}},
+                {"object": {"title": "Not Confluence", "url": "https://status.example.com"}},
+            ])
+        return httpx.Response(200, json={"key": "RECON-1", "fields": {"summary": "s", "comment": {"comments": []}}})
+
+    issue = await live_backend(handler).get_issue("RECON-1")
+    assert issue["linked_pages"] == [{"id": "123456", "title": "Runbook: payouts"}, {"id": "777", "title": "Legacy"}]
+
+
 async def test_triage_summary(server):
     async with Client(server) as c:
         r = await call(c, "triage_summary")

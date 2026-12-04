@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from .sample_data import SAMPLE_ISSUES, SAMPLE_PAGES
+from .sample_data import SLA_PAGE_ID, SAMPLE_ISSUES, SAMPLE_PAGES
 
 
 class Backend(Protocol):
@@ -79,6 +79,7 @@ class MockBackend:
     """In-memory Jira/Confluence with a reconciliation-exceptions sample project (RECON)."""
 
     mode = "mock"
+    sla_page_id: str | None = SLA_PAGE_ID
 
     def __init__(self) -> None:
         self.issues = copy.deepcopy(SAMPLE_ISSUES)
@@ -171,6 +172,8 @@ def _strip_html(s: str) -> str:
 class AtlassianCloudBackend:
     """Talks to https://<site>.atlassian.net with an email + API token (basic auth)."""
 
+    sla_page_id: str | None = os.environ.get("RECON_SLA_PAGE_ID") or None
+
     mode = "live"
 
     def __init__(self, site: str, email: str, token: str, timeout: float = 20.0) -> None:
@@ -223,7 +226,23 @@ class AtlassianCloudBackend:
         return [self._issue(i) for i in data.get("issues", [])]
 
     async def get_issue(self, key: str) -> dict[str, Any]:
-        return self._issue(await self._req("GET", f"/rest/api/3/issue/{key}"), full=True)
+        issue = self._issue(await self._req("GET", f"/rest/api/3/issue/{key}"), full=True)
+        issue["linked_pages"] = await self._linked_pages(key)
+        return issue
+
+    async def _linked_pages(self, key: str) -> list[dict[str, Any]]:
+        """Confluence pages linked from the issue (Jira remote links). Best effort: links are context, not required."""
+        try:
+            links = await self._req("GET", f"/rest/api/3/issue/{key}/remotelink")
+        except BackendError:
+            return []
+        pages = []
+        for link in links if isinstance(links, list) else []:
+            obj = link.get("object") or {}
+            m = re.search(r"/pages/(\d+)|[?&]pageId=(\d+)", obj.get("url") or "")
+            if m:
+                pages.append({"id": m.group(1) or m.group(2), "title": obj.get("title")})
+        return pages
 
     async def create_issue(self, project, summary, description, issue_type, labels, priority):
         fields: dict[str, Any] = {

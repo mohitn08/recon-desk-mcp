@@ -10,6 +10,17 @@ def _ago(days: int) -> str:
     return (date.today() - timedelta(days=days)).isoformat()
 
 
+# Confluence pages each issue links to (Jira "remote links"). Issues with no runbook stay unlinked on purpose.
+RUNBOOK_LINKS = {
+    101: [("9001", "Runbook: unmatched settlement items")],
+    102: [("9002", "Runbook: duplicate payouts and reversals"), ("9004", "Anomaly model: known false-positive patterns")],
+    105: [("9004", "Anomaly model: known false-positive patterns")],
+    106: [("9001", "Runbook: unmatched settlement items")],
+    108: [("9002", "Runbook: duplicate payouts and reversals")],
+}
+SLA_PAGE_ID = "9003"  # the project's SLA and escalation policy
+
+
 def _issue(n, summary, description, status, priority, labels, assignee, age, comments=()):
     return {
         "key": f"RECON-{n}",
@@ -22,6 +33,7 @@ def _issue(n, summary, description, status, priority, labels, assignee, age, com
         "assignee": assignee,
         "created": _ago(age),
         "comments": [{"author": a, "created": _ago(d), "body": b} for a, d, b in comments],
+        "linked_pages": [{"id": i, "title": t} for i, t in RUNBOOK_LINKS.get(n, [])],
     }
 
 

@@ -116,11 +116,24 @@ def build_server(backend: Backend | None = None, audit_path: Path | None = None)
 
     @mcp.tool(annotations=READ)
     async def jira_get_issue(key: str) -> dict[str, Any]:
-        """Get one Jira issue with its description and comments, e.g. key='RECON-101'."""
+        """Get one Jira issue with its description, comments and linked Confluence pages, e.g. key='RECON-101'."""
         try:
-            return await be.get_issue(key)
+            issue = await be.get_issue(key)
         except BackendError as e:
             return {"error": str(e)}
+        to_open = [p["id"] for p in issue.get("linked_pages", [])]
+        sla = getattr(be, "sla_page_id", None)
+        if sla:
+            issue["sla_policy_page"] = sla
+            to_open.append(sla)
+        if issue.get("linked_pages"):
+            issue["next_step"] = ("Before advising, open these pages with confluence_get_page and base the answer on "
+                                  f"their full text: {', '.join(dict.fromkeys(to_open))}.")
+        else:
+            issue["next_step"] = ("No runbook is linked to this issue. Search Confluence with one or two key words; if "
+                                  "nothing fits, say so plainly and label any steps as your own suggestion."
+                                  + (f" For deadlines, open the SLA policy page {sla}." if sla else ""))
+        return issue
 
     @mcp.tool(annotations=READ)
     async def confluence_search(text: str, limit: int = 10) -> dict[str, Any]:

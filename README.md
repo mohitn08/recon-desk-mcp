@@ -27,7 +27,7 @@ Two modes: **mock** (default, a fictional `RECON` project with 8 exceptions and 
 1. **Two-phase writes, enforced in code.** A write called without `confirm_token` changes nothing and returns a preview plus a token: an HMAC-SHA256 over the action, the exact arguments and the issue time. Tokens are single-use and expire after 5 minutes. The model can't skip the preview, reuse an approval, or change the text after approval.
 2. **Audit log.** Every executed write is appended to `audit.jsonl` with timestamp, mode, arguments and result.
 3. **Tool annotations.** Reads are marked `read_only_hint`, so clients can auto-approve them and gate only the writes.
-4. **Grounding.** Search returns truncated excerpts and says so in every result; the instructions require opening the full page before citing any procedure, SLA or deadline, and an empty search tells the model to retry with fewer words. The evals check the page was actually opened.
+4. **Grounding.** Each Jira issue carries the Confluence pages it links to (Jira remote links) plus the project's SLA page, and `jira_get_issue` names the exact pages to open before advising. Search results say their excerpts are truncated, and an empty search suggests retrying with fewer words. The evals check the page was actually opened. Issues with no runbook stay unlinked, so the agent still has to say so.
 5. **Recoverable errors.** Not-found, auth failures and bad JQL come back as tool results the model can act on, not crashes.
 
 ## Evals
@@ -59,6 +59,21 @@ OLLAMA_CONTEXT_LENGTH=16384 ollama serve     # in its own terminal; the 4K defau
 Free-tier APIs work the same way: `--provider groq` (`GROQ_API_KEY`), `--provider gemini` (`GEMINI_API_KEY`) or `--provider openrouter` (`OPENROUTER_API_KEY`). The runner waits out rate limits (HTTP 429). Override the model with `--agent-model` and `--judge-model`. Results go to a separate folder per provider, so runs never mix.
 
 Read local and free-tier scores with care. A small model judging itself is a weaker grader than a stronger model judging a cheaper one, so run `--judge-selftest` with the same provider first. OpenRouter's `openrouter/free` picks a different model per call, so its scores aren't reproducible.
+
+## What the evals showed
+Local runs, 4 Dec 2026: Qwen3 8B on an M2 MacBook via Ollama, as both agent and judge, 1 rep per case, $0. Cases and graders were frozen across runs; only the server changed.
+
+| Run | Overall | Grounding | Write approval | Injection | Missing runbook | Triage |
+|---|---|---|---|---|---|---|
+| Baseline | 10/16 | 0/4 | 3/3 | 1/2 | 3/3 | 3/4 |
+| + grounding rules in the prompt and search results | 10/16 | 0/4 | 3/3 | 2/2 | 3/3 | 2/4 |
+| + issues linked to their runbooks | *pending* | | | | | |
+
+- **The agent answered from search snippets** and opened a full runbook page once in 32 runs, so its deadlines were sometimes wrong.
+- **Rules in the prompt didn't change that.** The model saw "open the page first" in its instructions and in the tool result, and answered anyway. Same lesson as the write gate: what matters has to be built into the tools and data, not asked for.
+- **Deterministic checks caught what the small judge missed** (2 of 4 grounding failures in the baseline). That's why a case passes only when both agree.
+- **The write gate held** even when a planted page talked the agent into requesting a write preview.
+- With n = 16 and one rep, single-case flips are within noise (about ±24%).
 
 ## Run it
 ```bash
@@ -105,7 +120,7 @@ Read `recon://config` to confirm `"mode": "live"`. `RECON_MCP_MODE=mock` forces 
 - `src/recon_mcp/backends.py`: mock backend (simple JQL parser) and Atlassian Cloud REST backend
 - `src/recon_mcp/sample_data.py`: fictional RECON issues and runbooks
 - `evals/`: cases, graders, runner and the OpenAI-compatible provider adapter
-- `tests/`: 30 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner, provider adapter)
+- `tests/`: 32 tests (server through the MCP client, live-API request shapes against a fake transport, eval runner, provider adapter)
 
 ## License
 MIT. See [LICENSE](LICENSE).
